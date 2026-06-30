@@ -1,0 +1,37 @@
+experiment:
+  name: code_as_agent_harness_azure
+  seed: 42
+  log_level: INFO
+  output_dir: results/
+
+llm:
+  provider: azure
+  # model is used as the deployment name if AZURE_OPENAI_DEPLOYMENT is not set
+  model: gpt-4o
+  temperature: 0.2
+  max_tokens: 2048
+
+harness:
+  mode: single_agent
+  max_pev_iterations: 5
+  execution_timeout: 10.0
+
+  planning:
+    max_subtasks: 6
+    hierarchical: false
+
+  memory:
+    working_memory_capacity: 20
+    use_embeddings: false
+    episodic_memory_top_k: 3
+
+  tools:
+    enabled:
+      - python_executor
+      - test_runner
+      - syntax_check
+
+benchmark:
+  name: humaneval_mini
+  n_tasks: 10
+  split: test

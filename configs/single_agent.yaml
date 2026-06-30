@@ -1,0 +1,51 @@
+experiment:
+  name: "single_agent_harness"
+  seed: 42
+  output_dir: "results/single_agent/"
+  log_level: "INFO"
+
+llm:
+  provider: "openai"
+  model: "gpt-4o-mini"
+  temperature: 0.2
+  max_tokens: 2048
+  max_retries: 3
+
+harness:
+  mode: "single_agent"
+  execution_timeout: 10
+  max_pev_iterations: 5
+  sandbox: true
+
+  planning:
+    strategy: "hierarchical"
+    max_subtasks: 5
+
+  memory:
+    working_memory_capacity: 20
+    episodic_memory_top_k: 3
+    use_embeddings: true
+
+  tools:
+    enabled:
+      - "python_executor"
+      - "test_runner"
+      - "file_reader"
+      - "search"
+
+  verification:
+    run_tests: true
+    static_analysis: true
+    max_verification_retries: 3
+
+benchmark:
+  name: "humaneval_mini"
+  n_tasks: 10
+  split: "test"
+
+evaluation:
+  metrics:
+    - "pass_at_1"
+    - "trajectory_efficiency"
+    - "pev_convergence"
+    - "recovery_rate"
