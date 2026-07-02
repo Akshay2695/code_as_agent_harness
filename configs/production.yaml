@@ -1,0 +1,84 @@
+experiment:
+  name: code_as_agent_harness_production
+  seed: 42
+  log_level: INFO
+  output_dir: results/
+
+llm:
+  provider: azure           # or openai / anthropic
+  model: gpt-4o
+  temperature: 0.2
+  max_tokens: 2048
+
+harness:
+  mode: single_agent
+  max_pev_iterations: 5
+  execution_timeout: 10.0
+
+  # §3.4.3 — Docker sandbox (production)
+  sandbox:
+    backend: docker                          # docker | subprocess
+    image: python:3.11-slim
+    memory_limit: 256m
+    cpu_limit: "1"
+    network_disabled: true
+    telemetry_dir: logs/sandbox_telemetry
+
+  # §3.4.3 — Multi-tier permission model
+  permissions:
+    hitl_mode: interactive                   # interactive | auto_approve_all | callback
+    auto_approve_tiers:
+      - read_only
+      - sandbox_edit
+    audit_log_path: logs/audit.jsonl
+
+  # §3.5.1 — Deep telemetry
+  telemetry:
+    enabled: true
+    output_dir: logs/telemetry
+    record_prompts: true
+    record_tool_args: true
+
+  # §5.2.2 — Verification evidence bundle
+  verification:
+    use_evidence_bundle: true
+    layers:
+      - syntax
+      - static_analysis
+      - type_check
+      - unit_tests
+      - coverage
+      - security_scan
+    min_confidence_threshold: 0.6
+
+  planning:
+    max_subtasks: 8
+    hierarchical: true
+
+  memory:
+    working_memory_capacity: 30
+    use_embeddings: false
+    episodic_memory_top_k: 5
+
+  tools:
+    enabled:
+      - python_executor
+      - test_runner
+      - syntax_check
+      - file_reader
+      - search
+
+# §5.2.4 — Multi-agent transactional state
+multi_agent:
+  enabled: false
+  max_rounds: 3
+  confidence_threshold: 0.75
+  shared_state:
+    backend: transactional               # transactional | basic
+    conflict_policy: last_write_wins     # last_write_wins | first_write_wins | reject_conflict
+    enable_rollback: true
+
+benchmark:
+  name: humaneval_mini
+  n_tasks: 10
+  split: test
