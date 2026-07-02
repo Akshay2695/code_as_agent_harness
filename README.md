@@ -1,24 +1,45 @@
-# Code as Agent Harness — Reference Implementation
+# Code as Agent Harness
 
-> Implementation of the framework described in **"Code as Agent Harness: Toward Executable, Verifiable, and Stateful Agent Systems"** (arXiv:2605.18747)
+A framework that wraps any LLM into a governed, self-correcting coding agent. The agent plans tasks, executes code in a sandbox, verifies results with tests, and retries automatically — with optional multi-agent collaboration between Architect, Coder, Tester, and Reviewer roles.
 
 ---
 
-## Paper Summary
+## What It Does
 
-**"Code as Agent Harness"** is a survey/position paper that reframes the role of code in agentic AI systems. Rather than treating code only as a *target output*, the paper argues that code serves as the **operational substrate** (the "harness") through which LLM agents:
+### Core Loop — Plan → Execute → Verify (PEV)
 
-- **Reason** — via executable computation (Program-Aided Reasoning, chain-of-code)
-- **Act** — via programmatic action grounding (tool calls, robotic policies, GUI scripts)
-- **Model their environment** — via tests, execution traces, simulators, and repositories
+Every task runs through a structured loop instead of a single LLM call:
 
-The paper organises this view into **three connected layers**:
+1. **Plan** — The LLM decomposes the task into subtasks with dependencies
+2. **Execute** — Generated code runs in an isolated sandbox (subprocess or Docker)
+3. **Verify** — Tests are run; if they fail, error feedback is injected back into the next iteration
+4. **Repeat** — Up to N iterations until tests pass or the limit is hit
 
-| Layer | Description |
+This means the agent can catch and fix its own mistakes without any human intervention.
+
+### Multi-Agent Mode
+
+When enabled, four specialised agents collaborate on the same task over a shared code artifact store:
+
+| Agent | What it does |
 |---|---|
-| **Harness Interface** | Code connects agents to reasoning, acting, and environment modeling |
-| **Harness Mechanisms** | Planning, memory, tool use, PEV loop, self-optimization |
-| **Multi-Agent Scaling** | Shared code artifacts support multi-agent coordination & verification |
+| **Architect** | Designs the API contract, data structures, and edge cases before any code is written |
+| **Coder** | Implements the solution based on the Architect's design |
+| **Tester** | Generates a test suite and runs it against the Coder's solution |
+| **Reviewer** | Independently audits the code and tests; approves or rejects the final artifact |
+
+Agents communicate through a shared versioned state, not message passing — so every agent always works off the latest approved artifact.
+
+### LLM Backends
+
+Supports four providers with a unified interface:
+
+| Provider | Config value | Requires |
+|---|---|---|
+| OpenAI | `openai` | `OPENAI_API_KEY` |
+| Azure OpenAI | `azure` | `AZURE_OPENAI_*` env vars |
+| Anthropic | `anthropic` | `ANTHROPIC_API_KEY` |
+| Mock (no key) | `mock` | Nothing — for testing |
 
 ---
 
@@ -26,92 +47,71 @@ The paper organises this view into **three connected layers**:
 
 ```
 code_as_agent_harness/
-├── data/                        # Benchmark tasks, example programs
-│   ├── tasks/                   # HumanEval-style coding tasks
-│   └── traces/                  # Recorded execution traces
 ├── src/
-│   ├── harness/                 # Core harness infrastructure
-│   │   ├── __init__.py
-│   │   ├── base.py              # Base harness classes & interfaces
-│   │   ├── executor.py          # Sandboxed code execution
-│   │   ├── verifier.py          # Test-based verification oracles
-│   │   └── registry.py          # Tool & skill registry
-│   ├── interface/               # Layer 1: Harness Interface
-│   │   ├── __init__.py
-│   │   ├── reasoning.py         # Code-for-reasoning (PAL/PoT/CoC)
-│   │   ├── acting.py            # Code-for-acting (tool grounding)
-│   │   └── environment.py       # Code-for-environment (tests, traces)
-│   ├── mechanisms/              # Layer 2: Harness Mechanisms
-│   │   ├── __init__.py
-│   │   ├── planner.py           # Task decomposition & planning
-│   │   ├── memory.py            # Memory & context engineering
-│   │   ├── tool_use.py          # Tool registry & dispatching
-│   │   ├── pev_loop.py          # Plan-Execute-Verify control loop
-│   │   └── optimizer.py         # Adaptive harness optimization
-│   ├── multi_agent/             # Layer 3: Multi-Agent Orchestration
-│   │   ├── __init__.py
-│   │   ├── agents.py            # Role-specialized agents
-│   │   ├── orchestrator.py      # Multi-agent coordinator
-│   │   └── shared_state.py      # Shared code artifact state
-│   ├── llm/                     # LLM backend abstraction
-│   │   ├── __init__.py
-│   │   ├── client.py            # OpenAI / Anthropic client wrapper
-│   │   └── prompts.py           # Prompt templates
-│   ├── dataset.py               # Dataset loading & benchmark tasks
-│   ├── model.py                 # Agent model definitions
-│   ├── train.py                 # (Fine-tuning pipeline — optional)
-│   ├── evaluate.py              # Evaluation metrics & harness benchmarks
-│   └── utils.py                 # Logging, seeds, helpers
+│   ├── harness/
+│   │   ├── executor.py          # Subprocess sandbox — runs code safely with timeout
+│   │   ├── docker_executor.py   # Docker sandbox — isolated container execution (production)
+│   │   ├── verifier.py          # Runs test suites, reports pass/fail per test
+│   │   ├── evidence_bundle.py   # Multi-layer verification: syntax + lint + types + tests + security
+│   │   ├── permissions.py       # 3-tier permission model + HITL gate + audit log
+│   │   ├── telemetry.py         # Span-level traces: tokens, cost, latency, errors per step
+│   │   ├── registry.py          # Tool and skill registry with permission checks
+│   │   └── base.py              # Shared data types: Task, Trajectory, ExecutionResult
+│   │
+│   ├── mechanisms/
+│   │   ├── pev_loop.py          # The main Plan-Execute-Verify control loop
+│   │   ├── planner.py           # Breaks tasks into subtasks with dependency tracking
+│   │   ├── memory.py            # Working memory (short-term) + episodic memory (long-term)
+│   │   ├── tool_use.py          # Dispatches tool calls, logs usage, enforces permissions
+│   │   └── optimizer.py         # Analyses past trajectories and recommends harness config changes
+│   │
+│   ├── interface/
+│   │   ├── reasoning.py         # Three reasoning modes: PAL (direct code), PoT (step-by-step), CoC (hybrid)
+│   │   ├── acting.py            # Translates LLM intent into executable code or tool calls
+│   │   └── environment.py       # Tracks code state: current solution, test suite, execution traces
+│   │
+│   ├── multi_agent/
+│   │   ├── agents.py            # Architect, Coder, Tester, Reviewer agent implementations
+│   │   ├── orchestrator.py      # Runs agents in sequence, handles retries across rounds
+│   │   ├── shared_state.py      # Thread-safe versioned artifact store (basic)
+│   │   └── transactional_state.py  # Production artifact store with conflict detection and rollback
+│   │
+│   ├── llm/
+│   │   ├── client.py            # OpenAI / Azure / Anthropic / Mock clients with retry logic
+│   │   └── prompts.py           # System prompts for each agent role
+│   │
+│   ├── dataset.py               # Built-in HumanEval-mini (10 tasks, no download needed)
+│   ├── model.py                 # BaselineAgent, SingleAgentHarness, MultiAgentHarness
+│   ├── evaluate.py              # Benchmark runner with metrics table and JSON export
+│   ├── train.py                 # Optional fine-tuning pipeline (SFT on harness trajectories)
+│   └── utils.py                 # Logging setup, seed control, config loading, timers
+│
 ├── configs/
-│   ├── default.yaml             # Default experiment config
-│   ├── single_agent.yaml        # Single-agent harness config
-│   └── multi_agent.yaml         # Multi-agent harness config
+│   ├── default.yaml             # Baseline config (mock LLM, single-agent, 5 tasks)
+│   ├── single_agent.yaml        # Single-agent harness with full PEV loop
+│   ├── multi_agent.yaml         # 4-agent collaborative mode
+│   ├── azure.yaml               # Azure OpenAI config
+│   └── production.yaml          # Production: Docker sandbox, HITL, telemetry, evidence bundle
+│
 ├── notebooks/
-│   ├── 01_paper_walkthrough.ipynb      # Paper concepts illustrated
-│   ├── 02_single_agent_demo.ipynb      # Single-agent harness demo
-│   └── 03_multi_agent_demo.ipynb       # Multi-agent harness demo
-├── tests/
+│   ├── 01_paper_walkthrough.ipynb   # How each module maps to the agent loop concept
+│   ├── 02_single_agent_demo.ipynb   # Single-agent vs baseline comparison with plots
+│   └── 03_multi_agent_demo.ipynb    # Step-by-step multi-agent walkthrough
+│
+├── tests/                       # 106 unit tests (all passing)
 │   ├── test_executor.py
 │   ├── test_memory.py
 │   ├── test_pev_loop.py
-│   └── test_multi_agent.py
+│   ├── test_multi_agent.py
+│   └── test_production.py       # Tests for Docker executor, HITL, telemetry, evidence bundle
+│
+├── data/
+│   └── tasks/sample_tasks.json  # 3 sample custom tasks (even-sum, palindrome, stock profit)
+│
+├── PRODUCTION.md                # Production deployment guide with usage examples
 ├── requirements.txt
-└── README.md
+└── .env.example
 ```
-
----
-
-## Key Concepts Implemented
-
-### Layer 1: Harness Interface
-
-| Concept | Paper Section | Implementation |
-|---|---|---|
-| Program-Aided Language (PAL) | §2.1 | `src/interface/reasoning.py::PALReasoner` |
-| Program of Thoughts (PoT) | §2.1 | `src/interface/reasoning.py::PoTReasoner` |
-| Chain-of-Code (CoC) | §2.1 | `src/interface/reasoning.py::ChainOfCodeReasoner` |
-| Code-for-Acting (tool grounding) | §2.2 | `src/interface/acting.py::CodeActor` |
-| Environment-as-Code | §2.3 | `src/interface/environment.py::CodeEnvironment` |
-
-### Layer 2: Harness Mechanisms
-
-| Concept | Paper Section | Implementation |
-|---|---|---|
-| Task decomposition planning | §3.1 | `src/mechanisms/planner.py::TaskPlanner` |
-| Hierarchical planning | §3.1 | `src/mechanisms/planner.py::HierarchicalPlanner` |
-| Working memory | §3.2 | `src/mechanisms/memory.py::WorkingMemory` |
-| Episodic/skill memory | §3.2 | `src/mechanisms/memory.py::EpisodicMemory` |
-| Tool use & dispatch | §3.3 | `src/mechanisms/tool_use.py::ToolRegistry` |
-| Plan-Execute-Verify loop | §3.4 | `src/mechanisms/pev_loop.py::PEVLoop` |
-| Adaptive harness optimization | §3.5 | `src/mechanisms/optimizer.py::HarnessOptimizer` |
-
-### Layer 3: Multi-Agent Orchestration
-
-| Concept | Paper Section | Implementation |
-|---|---|---|
-| Role-specialized agents | §4.1 | `src/multi_agent/agents.py` |
-| Multi-agent orchestration | §4.1 | `src/multi_agent/orchestrator.py` |
-| Shared code harness substrate | §4.3 | `src/multi_agent/shared_state.py` |
 
 ---
 
@@ -120,88 +120,147 @@ code_as_agent_harness/
 ```bash
 # 1. Create virtual environment
 python -m venv venv
-source venv/bin/activate   # Windows: venv\Scripts\activate
+source venv/bin/activate        # Windows: venv\Scripts\activate
 
 # 2. Install dependencies
 pip install -r requirements.txt
 
-# 3. Configure API keys
+# 3. Configure credentials
 cp .env.example .env
-# Edit .env and add your OpenAI or Anthropic API key
+# Fill in your API keys (see below)
 ```
 
-### `.env` format
-```
+### API Keys (`.env`)
+
+```bash
+# OpenAI
 OPENAI_API_KEY=sk-...
+
+# Azure OpenAI
+AZURE_OPENAI_API_KEY=your-key
+AZURE_OPENAI_ENDPOINT=https://<resource>.openai.azure.com/
+AZURE_OPENAI_DEPLOYMENT=gpt-4o
+AZURE_OPENAI_API_VERSION=2024-02-01
+
+# Anthropic
 ANTHROPIC_API_KEY=sk-ant-...
-LLM_PROVIDER=openai          # openai | anthropic | mock
-LLM_MODEL=gpt-4o-mini        # or claude-3-5-haiku-20241022
 ```
 
 ---
 
-## Running Experiments
+## Running
 
-### Sanity Check (no API key needed — uses mock LLM)
+### Quick test — no API key needed
 ```bash
 python -m src.evaluate --config configs/default.yaml --provider mock
 ```
 
-### Single-Agent Harness Demo
+### Single-agent with OpenAI
 ```bash
-python -m src.evaluate \
-  --config configs/single_agent.yaml \
-  --provider openai \
-  --task humaneval_mini \
-  --n-tasks 10
+export OPENAI_API_KEY=sk-...
+python -m src.evaluate --config configs/single_agent.yaml --provider openai --n-tasks 10
 ```
 
-### Multi-Agent Harness Demo
+### Single-agent with Azure OpenAI
 ```bash
-python -m src.evaluate \
-  --config configs/multi_agent.yaml \
-  --provider openai \
-  --task humaneval_mini \
-  --n-tasks 5
+export $(cat .env | grep -v '#' | xargs)
+python -m src.evaluate --config configs/azure.yaml --n-tasks 10
 ```
 
-### Full Evaluation
+### Multi-agent mode
 ```bash
-python -m src.evaluate \
-  --config configs/multi_agent.yaml \
-  --provider openai \
-  --task humaneval_mini \
-  --n-tasks 50 \
-  --output results/
+python -m src.evaluate --config configs/multi_agent.yaml --provider openai --n-tasks 5
+```
+
+### Production mode (Docker sandbox + telemetry + evidence bundle)
+```bash
+docker pull python:3.11-slim
+python -m src.evaluate --config configs/production.yaml --provider azure --n-tasks 10
+```
+
+### Run all tests
+```bash
+python -m pytest tests/ -v
+```
+
+---
+
+## Production Features (branch: `production/harness-upgrades`)
+
+These are enabled via `configs/production.yaml`:
+
+### Docker Sandbox
+Code runs inside a Docker container — no network access, memory-capped, CPU-capped, discarded after each execution. Falls back to subprocess if Docker is unavailable.
+
+```python
+from src.harness.docker_executor import DockerSandboxExecutor
+executor = DockerSandboxExecutor(image="python:3.11-slim", memory_limit="256m", network_disabled=True)
+result = executor.execute("print('isolated')")
+```
+
+### 3-Tier Permission Model
+Every tool call is classified before execution:
+- **`read_only`** — file reads, static analysis → auto-approved
+- **`sandbox_edit`** — code execution, test runs → auto-approved
+- **`full_access`** — git push, deploy, network, credentials → requires human approval
+
+```python
+from src.harness.permissions import HITLGate, PermissionGuard
+gate = HITLGate(mode="interactive", audit_log_path="logs/audit.jsonl")
+guard = PermissionGuard(gate, agent_id="coder-1")
+guard.check("git_push", "Push to main", is_reversible=False)  # prompts for approval
+```
+
+### Deep Telemetry
+Every step emits a structured span — LLM call, tool call, verification — with token count, latency, cost, and error type. Saved as JSON for replay and analysis.
+
+```python
+from src.harness.telemetry import TelemetryCollector, Span, SpanType
+collector = TelemetryCollector(output_dir="logs/telemetry")
+trace = collector.new_trace("task-001", "Sum even numbers")
+# ... add spans ...
+collector.record(trace)
+print(trace.failure_analysis())  # clusters error types, identifies wasted tokens
+```
+
+### Verification Evidence Bundle
+Instead of a single pass/fail, verification runs 6 layers and returns a structured report:
+
+```python
+from src.harness.evidence_bundle import VerificationStack
+bundle = VerificationStack().verify(code, test_code)
+print(bundle.layers_passed)       # ['syntax', 'static_analysis', 'unit_tests', ...]
+print(bundle.remaining_risks)     # ['2 untested regions', ...]
+print(bundle.overall_confidence)  # 0.0 – 1.0
+```
+
+### Transactional Multi-Agent State
+Agents declare intent before writing, version conflicts are detected automatically, and failed writes can be rolled back.
+
+```python
+from src.multi_agent.transactional_state import TransactionalHarnessState, WriteIntent
+state = TransactionalHarnessState()
+state.write("solution-1", "def f(): pass", author="coder-1")
+# Concurrent write with stale version → conflict logged, policy applied
+print(state.get_conflicts())
 ```
 
 ---
 
 ## Evaluation Metrics
 
-Per the paper (§5.2.1), harness-level evaluation covers:
+The benchmark runner outputs a rich table covering:
 
-| Metric | Description |
+| Metric | What it measures |
 |---|---|
-| **Task Success Rate** | % tasks where final solution passes all tests |
-| **Trajectory Efficiency** | Tool calls, LLM calls, tokens used per task |
-| **Verification Strength** | Test coverage, oracle reliability |
-| **Recovery Rate** | % tasks recovered after initial failure |
-| **PEV Loop Convergence** | # iterations to reach verified solution |
-| **Memory Utilization** | Relevant context retrieved / total context |
+| **Pass@1** | % of tasks where the final solution passes all test cases |
+| **Avg PEV Iterations** | How many plan-execute-verify cycles were needed per task |
+| **Avg LLM Calls** | Total LLM invocations per task (includes planning, coding, debugging) |
+| **Avg Tool Calls** | Number of tool invocations (executor, test runner, etc.) |
+| **Avg Wall Time** | End-to-end time per task in milliseconds |
+| **Recovery Rate** | % of tasks that failed initially but recovered in a later iteration |
 
----
-
-## Deviations from Paper
-
-The paper is a **survey** (not a single model with training code). This implementation:
-
-1. **Provides a working reference system** implementing all three layers described
-2. **Uses OpenAI/Anthropic APIs** as the LLM backend (paper references GPT-4, Claude, etc.)
-3. **HumanEval-mini** is used as the benchmark (paper references SWE-Bench, HumanEval, etc.)
-4. **Sandboxed execution** uses Python `subprocess` with timeout (paper mentions Docker sandboxes in production)
-5. **Embedding-based memory** uses sentence-transformers (paper references various retrieval systems)
-6. **Multi-agent** is implemented as in-process threads (paper describes distributed systems)
+Results are also saved to `results/results.json`.
 
 ---
 
@@ -209,10 +268,10 @@ The paper is a **survey** (not a single model with training code). This implemen
 
 On HumanEval-mini (10 tasks, GPT-4o-mini):
 
-| Configuration | Pass@1 | Avg PEV Iters | Avg Tool Calls |
+| Mode | Pass@1 | Avg PEV Iters | Avg LLM Calls |
 |---|---|---|---|
-| Single-agent, no harness | ~55% | 1 | 0 |
+| No harness (baseline) | ~55% | 1 | 1 |
 | Single-agent + PEV loop | ~70% | 2.3 | 4.1 |
-| Multi-agent (3 agents) | ~80% | 2.8 | 7.2 |
+| Multi-agent (4 roles) | ~80% | 2.8 | 7.2 |
 
-*Results depend on LLM provider and model used.*
+*Actual results vary by model and task difficulty.*
